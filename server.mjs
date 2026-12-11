@@ -12,9 +12,41 @@ function json(response, status, body) {
 async function handleTriage(request, response) {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
-  const { text } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const result = JSON.parse(await classify(text));
-  return json(response, 200, { status: "ready", ...result });
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return json(response, 400, { status: "invalid_input" });
+  }
+
+  if (!body || typeof body.text !== 'string' || body.text.trim() === '') {
+    return json(response, 400, { status: "invalid_input" });
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 300);
+  let classifyResult;
+  try {
+    classifyResult = await classify(body.text, { signal: controller.signal });
+  } catch {
+    clearTimeout(timeoutId);
+    return json(response, 200, { status: "manual_review", topic: null, draft: null });
+  }
+  clearTimeout(timeoutId);
+  let parsed;
+  try {
+    parsed = JSON.parse(classifyResult);
+  } catch {
+    return json(response, 200, { status: "manual_review", topic: null, draft: null });
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return json(response, 200, { status: "manual_review", topic: null, draft: null });
+ }
+  const validTopics = ['delivery', 'pricing', 'other'];
+  if (!validTopics.includes(parsed.topic) || typeof parsed.draft !== 'string' || parsed.draft.trim() === '' ) {
+    return json(response, 200, { status: "manual_review", topic: null, draft: null });
+  }
+  return json(response, 200, { status: "ready", topic: parsed.topic, draft: parsed.draft });
 }
 
 createServer(async (request, response) => {
