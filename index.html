@@ -8,29 +8,88 @@
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
     button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    .notice { margin-top: 1rem; padding: .75rem; border-radius: .35rem; background: #fff4e5; color: #5c3700; }
+    .notice:empty { display: none; }
+    .card { margin-top: 1rem; padding: .75rem; border: 1px solid #d0d7de; border-radius: .35rem; }
+    .card[hidden] { display: none; }
+    pre { white-space: pre-wrap; margin: .25rem 0 0; }
   </style>
 </head>
 <body>
-  <h1>Входящие заявки</h1>
-  <form>
-    <label for="message">Текст заявки</label>
-    <textarea id="message" rows="4"></textarea>
-    <button type="submit">Разобрать заявку</button>
-  </form>
-  <pre id="result" aria-live="polite"></pre>
-  <script type="module">
-    const form = document.querySelector("form");
-    const result = document.querySelector("#result");
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
+<h1>Входящие заявки</h1>
+<form>
+  <label for="message">Текст заявки</label>
+  <textarea id="message" rows="4"></textarea>
+  <button type="submit">Разобрать заявку</button>
+</form>
+
+<div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+<section id="result-card" class="card" aria-live="polite" hidden>
+  <div><strong>Тема:</strong> <span id="topic"></span></div>
+  <div><strong>Черновик ответа:</strong></div>
+  <pre id="draft"></pre>
+</section>
+
+<script type="module">
+  const form = document.querySelector("form");
+  const textarea = document.querySelector("#message");
+  const notice = document.querySelector("#notice");
+  const resultCard = document.querySelector("#result-card");
+  const topicEl = document.querySelector("#topic");
+  const draftEl = document.querySelector("#draft");
+
+  function clearDraftAndResult() {
+    topicEl.textContent = "";
+    draftEl.textContent = "";
+    resultCard.hidden = true;
+  }
+
+  function showManualReview(message) {
+    clearDraftAndResult();
+    notice.textContent = message;
+  }
+
+  function showReady(topic, draft) {
+    notice.textContent = "";
+    topicEl.textContent = topic;
+    draftEl.textContent = draft;
+    resultCard.hidden = false;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = textarea.value;
+
+    if (!text.trim()) {
+      showManualReview("Введите текст заявки — пустой ввод не отправляется. Проверьте заявку вручную.");
+      return;
+    }
+
+    try {
       const reply = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
+        body: JSON.stringify({ text }),
       });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
-    });
-  </script>
+
+      const data = await reply.json().catch(() => null);
+
+      if (reply.status === 400 || data?.status === "invalid_input") {
+        showManualReview("Некорректный ввод заявки. Очистите поле или разберите заявку вручную.");
+        return;
+      }
+
+      if (data?.status === "ready") {
+        showReady(data.topic, data.draft);
+        return;
+      }
+
+      showManualReview("Автоматический разбор не удался — требуется ручная обработка. Предыдущий черновик очищен.");
+    } catch {
+      showManualReview("Ошибка связи с сервером — требуется ручная обработка. Предыдущий черновик очищен.");
+    }
+  });
+</script>
 </body>
 </html>
